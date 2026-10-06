@@ -2,7 +2,7 @@
 setlocal
 
 rem Change this path when moving the project to another computer.
-set "PYTHON_EXE=F:\miniconda3\python.exe"
+set "PYTHON_EXE=D:\software\miniconda\python.exe"
 set "SCRIPT_DIR=%~dp0"
 
 if not exist "%PYTHON_EXE%" (

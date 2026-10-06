@@ -6,9 +6,10 @@ from tkinter import filedialog, messagebox
 
 
 ODOR_VALUES = [1, 2, 3, 5, 6, 7]
+ODOR_LABELS = "ABCDEF"
 DEFAULT_NO_ODOR_CARRIER_PER_LINE = 499
 DEFAULT_ODOR_FLOW = 100
-MODE_MIXTURE = "Mixture all 64"
+MODE_MIXTURE = "Mixtures (all combinations)"
 MODE_SINGLE_ODOR = "Single odor only"
 
 
@@ -49,20 +50,28 @@ def carrier_out(no_odor_carrier_per_line: int, odor_flow: int, side_odor_count: 
     return value
 
 
-def mode_codes(mode: str):
+def mode_codes(mode: str, selected_odors=None):
+    selected = list(range(6)) if selected_odors is None else sorted(set(selected_odors))
+    if not selected:
+        raise ValueError("Select at least one odor.")
+    if any(index not in range(6) for index in selected):
+        raise ValueError("Odor indices must be between 0 and 5 (A-F).")
+    weights = [1 << (5 - index) for index in selected]
     if mode == MODE_MIXTURE:
-        return list(range(64))
+        mask = sum(weights)
+        return [code for code in range(64) if code & mask == code]
     if mode == MODE_SINGLE_ODOR:
-        return [32, 16, 8, 4, 2, 1]
+        return weights
     raise ValueError(f"Unknown mode: {mode}")
 
 
-def make_trial_list(blocks: int, seed=None, shuffle=True, mode=MODE_MIXTURE):
+def make_trial_list(blocks: int, seed=None, shuffle=True, mode=MODE_MIXTURE, selected_odors=None):
     rng = random.Random(seed)
     trials = []
+    conditions = mode_codes(mode, selected_odors)
 
     for block in range(1, blocks + 1):
-        codes = mode_codes(mode)
+        codes = conditions.copy()
         if shuffle:
             rng.shuffle(codes)
         for code in codes:
@@ -80,6 +89,7 @@ def save_bonsai_and_csv(
     no_odor_carrier_per_line: int,
     odor_flow: int,
     mode: str = MODE_MIXTURE,
+    selected_odors=None,
 ):
     if blocks < 1:
         raise ValueError("Blocks must be at least 1.")
@@ -88,7 +98,9 @@ def save_bonsai_and_csv(
     if odor_flow < 0:
         raise ValueError("Odor flow must be 0 or greater.")
 
-    trials = make_trial_list(blocks, seed=seed, shuffle=shuffle, mode=mode)
+    trials = make_trial_list(
+        blocks, seed=seed, shuffle=shuffle, mode=mode, selected_odors=selected_odors
+    )
     txt_lines = []
     csv_rows = []
 
@@ -173,6 +185,8 @@ class MixStimListGui(tk.Tk):
         self.no_odor_carrier_per_line_var = tk.IntVar(value=DEFAULT_NO_ODOR_CARRIER_PER_LINE)
         self.odor_flow_var = tk.IntVar(value=DEFAULT_ODOR_FLOW)
         self.mode_var = tk.StringVar(value=MODE_MIXTURE)
+        self.odor_vars = [tk.BooleanVar(value=True) for _ in ODOR_LABELS]
+        self.trial_summary_var = tk.StringVar()
         self.shuffle_var = tk.BooleanVar(value=True)
         self.seed_var = tk.StringVar(value="")
         self.prefix_var = tk.StringVar(value="six_odor_all64mix_type_conc_up")
@@ -180,6 +194,9 @@ class MixStimListGui(tk.Tk):
         self.status_var = tk.StringVar(value="")
 
         self._build_layout()
+        for variable in [self.mode_var, self.blocks_var, *self.odor_vars]:
+            variable.trace_add("write", self._update_trial_summary)
+        self._update_trial_summary()
 
     def _build_layout(self):
         frame = tk.Frame(self, padx=14, pady=14)
@@ -236,6 +253,18 @@ class MixStimListGui(tk.Tk):
             row=5, column=3, sticky="ew", pady=(10, 0)
         )
 
+        odors = tk.Frame(settings)
+        odors.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        for side, indices in enumerate((range(3), range(3, 6))):
+            tk.Label(odors, text=f"Side {side + 1}").grid(row=side, column=0, sticky="w")
+            for column, index in enumerate(indices, start=1):
+                tk.Checkbutton(
+                    odors, text=ODOR_LABELS[index], variable=self.odor_vars[index]
+                ).grid(row=side, column=column, sticky="w", padx=(16, 0))
+        tk.Label(settings, textvariable=self.trial_summary_var, anchor="w").grid(
+            row=7, column=0, columnspan=4, sticky="ew", pady=(8, 0)
+        )
+
         explanation = (
             "Output TXT payload: A,B,C,D,E,F,carrier1_out,carrier2_out\n"
             "Each side stays balanced: side odor flow + side carrier = no-odor carrier / line.\n"
@@ -252,6 +281,22 @@ class MixStimListGui(tk.Tk):
         tk.Label(actions, textvariable=self.status_var, anchor="w", width=58).grid(
             row=0, column=1, sticky="w", padx=(12, 0)
         )
+
+    def _selected_odors(self):
+        return [index for index, variable in enumerate(self.odor_vars) if variable.get()]
+
+    def _update_trial_summary(self, *_):
+        try:
+            count = len(mode_codes(self.mode_var.get(), self._selected_odors()))
+            blocks = self.blocks_var.get()
+            if blocks < 1:
+                raise ValueError("Blocks must be at least 1.")
+            blank = " (including blank)" if self.mode_var.get() == MODE_MIXTURE else ""
+            self.trial_summary_var.set(
+                f"{count} conditions/block{blank}; {count * blocks} trials"
+            )
+        except (ValueError, tk.TclError) as exc:
+            self.trial_summary_var.set(str(exc))
 
     def _choose_output_dir(self):
         selected = filedialog.askdirectory(initialdir=self.output_dir_var.get())
@@ -284,6 +329,7 @@ class MixStimListGui(tk.Tk):
                 no_odor_carrier_per_line=no_odor_carrier_per_line,
                 odor_flow=odor_flow,
                 mode=mode,
+                selected_odors=self._selected_odors(),
             )
 
             self.status_var.set(f"Saved {trial_count} trials ({mode})")
