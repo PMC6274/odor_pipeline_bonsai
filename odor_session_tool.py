@@ -6,6 +6,8 @@ import json
 import os
 import random
 import re
+import subprocess
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -549,6 +551,36 @@ def stim_summary(txt_path: Path):
 # Tabs
 # ===========================================================================
 
+class ScrollFrame(tk.Frame):
+    """A frame whose content scrolls (both directions) when the window is smaller than the content."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.canvas = tk.Canvas(self, highlightthickness=0, width=200, height=200)
+        self.canvas.scroll_container = True
+        vbar = tk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        hbar = tk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        vbar.grid(row=0, column=1, sticky="ns")
+        hbar.grid(row=1, column=0, sticky="ew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+        self.inner = tk.Frame(self.canvas)
+        self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+
+
+def _tab_with_footer(tab):
+    """Give a tab a scrolling body and a footer that always stays visible."""
+    tab.rowconfigure(0, weight=1)
+    tab.columnconfigure(0, weight=1)
+    tab.scroll = ScrollFrame(tab)
+    tab.scroll.grid(row=0, column=0, sticky="nsew")
+    tab.footer = tk.Frame(tab, padx=12, pady=8, relief="groove", bd=1)
+    tab.footer.grid(row=1, column=0, sticky="ew")
+
+
 class StimListTab(tk.Frame):
     def __init__(self, master, on_generated=None):
         super().__init__(master)
@@ -591,7 +623,8 @@ class StimListTab(tk.Frame):
     # -- layout -------------------------------------------------------------
 
     def _build_layout(self):
-        frame = tk.Frame(self, padx=14, pady=14)
+        _tab_with_footer(self)
+        frame = tk.Frame(self.scroll.inner, padx=14, pady=14)
         frame.grid(row=0, column=0, sticky="nsew")
 
         # Conditions setup
@@ -639,6 +672,7 @@ class StimListTab(tk.Frame):
                             bold=True)
 
         self.canvas = tk.Canvas(table_box, width=560, height=200, highlightthickness=0)
+        self.canvas.scroll_container = True
         scrollbar = tk.Scrollbar(table_box, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=scrollbar.set)
         self.canvas.grid(row=2, column=0, sticky="nsew")
@@ -646,8 +680,6 @@ class StimListTab(tk.Frame):
         self.table = tk.Frame(self.canvas)
         self.canvas.create_window((0, 0), window=self.table, anchor="nw")
         self.table.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Enter>", lambda _: self.canvas.bind_all("<MouseWheel>", self._on_wheel))
-        self.canvas.bind("<Leave>", lambda _: self.canvas.unbind_all("<MouseWheel>"))
 
         tk.Label(table_box, textvariable=self.summary_var, anchor="w", font=("TkDefaultFont", 10, "bold")).grid(
             row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0)
@@ -707,8 +739,7 @@ class StimListTab(tk.Frame):
             row=3, column=0, sticky="w", pady=(10, 0)
         )
 
-        actions = tk.Frame(frame)
-        actions.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        actions = self.footer
         tk.Button(actions, text="Generate TXT + CSV", command=self._generate).grid(row=0, column=0, sticky="w")
         tk.Button(actions, text="Load settings...", command=self._load_settings).grid(
             row=0, column=1, sticky="w", padx=(8, 0)
@@ -727,9 +758,6 @@ class StimListTab(tk.Frame):
             label.grid(row=row, column=column, sticky="w")
             labels.append(label)
         return labels
-
-    def _on_wheel(self, event):
-        self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
     # -- condition table ----------------------------------------------------
 
@@ -1045,7 +1073,8 @@ class YamlTab(tk.Frame):
         return entry
 
     def _build_layout(self):
-        frame = tk.Frame(self, padx=12, pady=12)
+        _tab_with_footer(self)
+        frame = tk.Frame(self.scroll.inner, padx=12, pady=12)
         frame.grid(row=0, column=0)
         left = tk.Frame(frame)
         left.grid(row=0, column=0, sticky="n")
@@ -1167,16 +1196,16 @@ class YamlTab(tk.Frame):
         )
 
         # Save bar
-        save = tk.Frame(frame)
-        save.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        save = tk.Frame(self.footer)
+        save.grid(row=0, column=0, sticky="ew")
         tk.Label(save, text="Save YAML to").grid(row=0, column=0, sticky="w")
         tk.Entry(save, textvariable=self.save_dir_var, width=60).grid(row=0, column=1, sticky="w", padx=6)
         tk.Button(save, text="Browse", command=self._choose_save_dir).grid(row=0, column=2, sticky="w")
         tk.Label(save, text="File name").grid(row=1, column=0, sticky="w", pady=(4, 0))
         tk.Label(save, textvariable=self.filename_var, fg="#1a5fb4").grid(row=1, column=1, sticky="w", padx=6, pady=(4, 0))
 
-        actions = tk.Frame(frame)
-        actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        actions = tk.Frame(self.footer)
+        actions.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         tk.Button(actions, text="Save YAML", command=self._save).grid(row=0, column=0)
         tk.Button(actions, text="Load YAML...", command=self._choose_template).grid(row=0, column=1, padx=6)
         tk.Label(actions, textvariable=self.status_var, anchor="w", width=70).grid(row=0, column=2, sticky="w", padx=6)
@@ -1450,6 +1479,10 @@ class YamlTab(tk.Frame):
         try:
             save_dir.mkdir(parents=True, exist_ok=True)
             path.write_text(build_yaml(values), encoding="utf-8")
+            try:
+                expand_path(values["DataDirectory"]).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass  # Bonsai can still create it
         except OSError as exc:
             messagebox.showerror("Could not save", str(exc))
             return
@@ -1461,26 +1494,51 @@ class YamlTab(tk.Frame):
 # Combined window
 # ---------------------------------------------------------------------------
 
+def documents_dir():
+    return Path.home() / "Documents"
+
+
+def open_in_file_browser(path: Path):
+    if sys.platform == "win32":
+        os.startfile(str(path))  # noqa: S606 - opens Explorer
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
 class OdorSessionApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Odor Session Tool")
-        self.resizable(False, False)
+        self.resizable(True, True)
+        self.minsize(640, 420)
+        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
         self.session_folder_var = tk.StringVar()
         self.header_status_var = tk.StringVar()
+        self.folder_state_var = tk.StringVar()
 
         header = tk.Frame(self, padx=14, pady=8)
         header.grid(row=0, column=0, sticky="ew")
         tk.Label(header, text="Session folder", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, sticky="w")
         tk.Entry(header, textvariable=self.session_folder_var, width=24).grid(row=0, column=1, sticky="w", padx=6)
-        tk.Button(header, text="Use for stim list + YAML paths", command=self._apply_session).grid(row=0, column=2)
-        tk.Label(header, textvariable=self.header_status_var, fg="#1a5fb4").grid(row=0, column=3, sticky="w", padx=8)
+        buttons = tk.Frame(header)
+        buttons.grid(row=0, column=2, sticky="w")
+        tk.Button(buttons, text="Use for both tabs", command=self._apply_session).grid(row=0, column=0)
+        tk.Button(buttons, text="New session folder", command=self._new_session).grid(row=0, column=1, padx=(4, 0))
+        tk.Button(buttons, text="Create folders", command=self._create_folders).grid(row=0, column=2, padx=(4, 0))
+        tk.Button(buttons, text="Open", command=self._open_folder).grid(row=0, column=3, padx=(4, 0))
+        tk.Label(header, textvariable=self.folder_state_var, fg="#666666").grid(row=0, column=3, sticky="w", padx=8)
         tk.Label(
             header,
-            text="Stim list → Documents/<folder>/trials/<folder>.txt     Harp data → Documents/<folder>/harp"
-                 "     YAML → Documents/<folder>",
+            text="Documents/<folder>/trials/<folder>.txt (stim list)  ·  Documents/<folder>/harp (data)  ·  "
+                 "Documents/<folder> (YAML)",
             fg="#666666",
         ).grid(row=1, column=0, columnspan=4, sticky="w")
+        tk.Label(header, textvariable=self.header_status_var, fg="#1a5fb4").grid(
+            row=2, column=0, columnspan=4, sticky="w"
+        )
 
         self.notebook = ttk.Notebook(self)
         self.notebook.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 6))
@@ -1489,23 +1547,132 @@ class OdorSessionApp(tk.Tk):
         self.notebook.add(self.stim_tab, text="  1. Stim list  ")
         self.notebook.add(self.yaml_tab, text="  2. Experiment YAML  ")
 
+        self.session_folder_var.trace_add("write", self._update_folder_state)
         self._apply_session(quiet=True)  # new session: point both tabs at today's folder
+        self._update_folder_state()
+
+        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.bind_all("<Button-4>", self._on_wheel)
+        self.bind_all("<Button-5>", self._on_wheel)
+        self._fit_to_screen()
+
+    # -- window size / scrolling -------------------------------------------
+
+    def _fit_to_screen(self):
+        """Open at the full content size, but never larger than the screen."""
+        self.update_idletasks()
+        tabs = (self.stim_tab, self.yaml_tab)
+        content_w = max(tab.scroll.inner.winfo_reqwidth() for tab in tabs) + 40
+        content_h = max(tab.scroll.inner.winfo_reqheight() + tab.footer.winfo_reqheight() for tab in tabs)
+        width = content_w
+        height = self.winfo_children()[0].winfo_reqheight() + content_h + 70
+        screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        width = min(width, screen_w - 40)
+        height = min(height, screen_h - 100)  # room for the taskbar and title bar
+        self.geometry(f"{width}x{height}+10+10")
+        if width < content_w or height < content_h:
+            self.header_status_var.set("Window is smaller than the content: scroll, resize or maximize it.")
+
+    def _on_wheel(self, event):
+        try:
+            widget = self.winfo_containing(event.x_root, event.y_root)
+        except (KeyError, tk.TclError):
+            return
+        if event.num == 4:
+            step = -1
+        elif event.num == 5:
+            step = 1
+        else:
+            step = -1 if event.delta > 0 else 1
+        horizontal = bool(event.state & 0x0001)  # Shift + wheel
+        while widget is not None:
+            if getattr(widget, "scroll_container", False):
+                view = widget.xview() if horizontal else widget.yview()
+                if view != (0.0, 1.0):  # only scroll a canvas that actually overflows
+                    (widget.xview_scroll if horizontal else widget.yview_scroll)(step, "units")
+                    return
+            widget = widget.master
+
+    # -- session folder ----------------------------------------------------
+
+    def _folder(self):
+        return self.session_folder_var.get().strip()
+
+    def _update_folder_state(self, *_):
+        folder = self._folder()
+        if not folder:
+            self.folder_state_var.set("")
+        elif (documents_dir() / folder).exists():
+            self.folder_state_var.set("✓ folder exists")
+        else:
+            self.folder_state_var.set("new (created when you generate / save)")
 
     def _apply_session(self, quiet=False):
-        folder = self.session_folder_var.get().strip()
+        folder = self._folder()
         if not folder:
             return
         self.stim_tab.apply_session_folder(folder)
         self.yaml_tab._fill_paths()
-        self.yaml_tab.save_dir_var.set(str(Path.home() / "Documents" / folder))
+        self.yaml_tab.save_dir_var.set(str(documents_dir() / folder))
         if not quiet:
             self.header_status_var.set(f"Both tabs now use {folder}")
 
+    def _new_session(self):
+        """Next unused name for today: 2026-12-17-rec, then -rec2, -rec3, ..."""
+        base = f"{date.today().isoformat()}-rec"
+        name, number = base, 1
+        while (documents_dir() / name).exists():
+            number += 1
+            name = f"{base}{number}"
+        self.session_folder_var.set(name)
+        self._apply_session(quiet=True)
+        self._create_folders()
+
+    def _create_folders(self):
+        folder = self._folder()
+        if not folder:
+            messagebox.showwarning("Session folder", "Type a session folder name first.")
+            return
+        if re.search(r'[<>:"/\\|?*]', folder):
+            messagebox.showerror("Session folder", 'A folder name cannot contain < > : " / \\ | ? *')
+            return
+        root = documents_dir() / folder
+        try:
+            for path in (root / "trials", root / "harp"):
+                path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Could not create folders", str(exc))
+            return
+        self._apply_session(quiet=True)
+        self._update_folder_state()
+        self.header_status_var.set(f"Created {root} (trials, harp) and pointed both tabs at it")
+
+    def _open_folder(self):
+        root = documents_dir() / self._folder()
+        if not root.exists():
+            if not messagebox.askyesno("Open folder", f"{root} does not exist yet. Create it?"):
+                return
+            self._create_folders()
+        open_in_file_browser(root)
+
     def _stim_generated(self, txt_path, trial_count, summary):
         self.yaml_tab.set_stimulus(Path(txt_path), trial_count, summary)
+        self._update_folder_state()
         self.header_status_var.set(f"{trial_count} trials sent to the YAML tab")
         self.notebook.select(self.yaml_tab)
 
 
+def _enable_windows_dpi_awareness():
+    """Sharp text on scaled (125 % / 150 %) Windows displays instead of a blurry, oversized window."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _enable_windows_dpi_awareness()
     OdorSessionApp().mainloop()
